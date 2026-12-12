@@ -253,24 +253,25 @@ prepare() {
       fi
       ;;
     apt)
-      local apt=(run_priv env DEBIAN_FRONTEND=noninteractive apt-get)
-      local install_options=()
+      local packages=(bash build-essential ca-certificates curl git python3 python3-setuptools unzip)
       if [[ "$prepared_debian" == true ]]; then
         # Refresh signed indexes and run the same install resolution. A prepared
         # image passes only when dpkg has nothing to install or upgrade.
         apt_state="$(mktemp -d)" || return 1
         mkdir -p "$apt_state/lists/partial" "$apt_state/archives/partial" || return 1
         cp /var/lib/dpkg/status "$apt_state/status" || return 1
-        apt+=(-o "Dir::State=$apt_state" -o "Dir::State::status=$apt_state/status"
-              -o "Dir::Cache=$apt_state" -o "Dir::Log=$apt_state"
-              -o 'Dir::Cache::pkgcache=' -o 'Dir::Cache::srcpkgcache=')
-        install_options=(--no-download -o 'DPkg::Pre-Invoke::=/bin/false')
-      fi
-      "${apt[@]}" -o APT::Update::Error-Mode=any update -qq || return 1
-      if ! "${apt[@]}" install -y -qq "${install_options[@]}" \
-          bash build-essential ca-certificates curl git python3 python3-setuptools unzip; then
-        [[ "$prepared_debian" != true ]] || printf 'BENCH_ERROR\tprepare\tdebian_image_requires_package_changes\n' >&2
-        return 1
+        local apt=(env DEBIAN_FRONTEND=noninteractive apt-get
+                   -o "Dir::State=$apt_state" -o "Dir::State::status=$apt_state/status"
+                   -o "Dir::Cache=$apt_state" -o "Dir::Log=$apt_state"
+                   -o 'Dir::Cache::pkgcache=' -o 'Dir::Cache::srcpkgcache=')
+        "${apt[@]}" -o APT::Update::Error-Mode=any update -qq || return 1
+        if ! "${apt[@]}" install -y -qq --no-download -o 'DPkg::Pre-Invoke::=/bin/false' "${packages[@]}"; then
+          printf 'BENCH_ERROR\tprepare\tdebian_image_requires_package_changes\n' >&2
+          return 1
+        fi
+      else
+        run_priv apt-get update -qq
+        run_priv env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "${packages[@]}"
       fi
       ;;
     dnf)

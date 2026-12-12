@@ -33,7 +33,8 @@ as_user=(taskset --cpu-list "$cpus" setpriv --no-new-privs)
 if [[ "$(id -u)" == 0 ]]; then
   as_user+=(--reuid=65534 --regid=65534 --clear-groups)
 fi
-if "${as_user[@]}" env APT_CONFIG="$work/apt.conf" LC_ALL=C bash "$script" >"$work/stdout" 2>"$work/stderr"; then
+if "${as_user[@]}" env BENCH_ROOT="$work/project" APT_CONFIG="$work/apt.conf" LC_ALL=C \
+    bash "$script" >"$work/stdout" 2>"$work/stderr"; then
   echo "The benchmark accepted an unsigned package index" >&2
   exit 1
 fi
@@ -46,3 +47,28 @@ if grep -Eq '^BENCH_(PHASE[[:space:]]+cache_clear|DONE)' "$work/stdout"; then
   echo "Cold workload started after package preparation failed" >&2
   exit 1
 fi
+
+# A privileged image can still install from its existing indexes when a mirror
+# fails. Simulate sudo without running a package transaction or downloading Node.
+mkdir "$work/bin"
+cat >"$work/bin/sudo" <<'SUDO'
+#!/bin/sh
+case "$*" in
+  "-n -l") exit 0 ;;
+  "apt-get update -qq") echo update; exit 42 ;;
+  "env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "*) echo install; exit 0 ;;
+  *) exit 1 ;;
+esac
+SUDO
+for tool in node curl; do
+  printf '#!/bin/sh\nexit 1\n' >"$work/bin/$tool"
+done
+chmod 755 "$work/bin" "$work/bin/"*
+if "${as_user[@]}" env PATH="$work/bin:$PATH" BENCH_ROOT="$work/project" \
+    bash "$script" >"$work/privileged" 2>"$work/privileged.err"; then
+  echo "The benchmark continued past the disabled Node download" >&2
+  exit 1
+fi
+grep -Fxq update "$work/privileged"
+grep -Fxq install "$work/privileged"
+grep -Fxq $'BENCH_ERROR\tprepare\tnode_download_failed' "$work/privileged.err"
